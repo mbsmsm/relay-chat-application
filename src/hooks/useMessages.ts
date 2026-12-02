@@ -11,7 +11,7 @@ import {
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, isFirebaseConfigured } from '../firebase';
 import type { Message } from '../types';
 import {
   handleFirestoreError,
@@ -19,7 +19,11 @@ import {
   OperationType,
 } from '../utils/firestoreErrors';
 
-export function useMessages(chatId: string | null, user: User | null) {
+export function useMessages(
+  chatId: string | null,
+  user: User | null,
+  chatMembers: string[] = []
+) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -32,7 +36,7 @@ export function useMessages(chatId: string | null, user: User | null) {
   }
 
   useEffect(() => {
-    if (!chatId || !user || !user.emailVerified) {
+    if (!isFirebaseConfigured || !chatId || !user) {
       setMessages([]);
       setLoading(false);
       return;
@@ -42,7 +46,10 @@ export function useMessages(chatId: string | null, user: User | null) {
     setError(null);
 
     const path = `chats/${chatId}/messages`;
-    const messagesQuery = query(collection(db, 'chats', chatId, 'messages'), orderBy('createdAt', 'asc'));
+    const messagesQuery = query(
+      collection(db, 'chats', chatId, 'messages'),
+      orderBy('createdAt', 'asc')
+    );
 
     const unsubscribe = onSnapshot(
       messagesQuery,
@@ -79,7 +86,7 @@ export function useMessages(chatId: string | null, user: User | null) {
 
   const sendMessage = useCallback(
     async (rawText: string) => {
-      if (!chatId || !user) return;
+      if (!isFirebaseConfigured || !chatId || !user) return;
       const text = rawText.trim().slice(0, 2000);
       if (!text) return;
 
@@ -100,12 +107,21 @@ export function useMessages(chatId: string | null, user: User | null) {
           senderName,
           createdAt: serverTimestamp(),
         });
-        batch.update(doc(db, 'chats', chatId), {
+
+        const chatUpdates: Record<string, unknown> = {
           lastMessage: text.slice(0, 200),
           lastMessageAt: serverTimestamp(),
           lastMessageSenderId: user.uid,
           messageCount: increment(1),
-        });
+        };
+
+        for (const memberUid of chatMembers) {
+          if (memberUid !== user.uid) {
+            chatUpdates[`unreadCount.${memberUid}`] = increment(1);
+          }
+        }
+
+        batch.update(doc(db, 'chats', chatId), chatUpdates);
         await batch.commit();
       } catch (err) {
         if (isPermissionError(err)) {
@@ -121,12 +137,12 @@ export function useMessages(chatId: string | null, user: User | null) {
         setSending(false);
       }
     },
-    [chatId, user]
+    [chatId, chatMembers, user]
   );
 
   const deleteMessage = useCallback(
     async (messageId: string, chatMessageCount?: number) => {
-      if (!chatId || !user) return;
+      if (!isFirebaseConfigured || !chatId || !user) return;
       const target = messages.find((m) => m.id === messageId);
       if (!target || target.senderId !== user.uid) return;
 

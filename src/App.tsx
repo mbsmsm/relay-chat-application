@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AlertCircle, Bell, LogOut, MailCheck, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Bell, X } from 'lucide-react';
 import { ChatWindow } from './components/ChatWindow';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Login } from './components/Login';
 import { NewChatModal } from './components/NewChatModal';
 import { Sidebar } from './components/Sidebar';
+import { isFirebaseConfigured, missingFirebaseVars } from './firebase';
 import { useAuth } from './hooks/useAuth';
 import { useChats } from './hooks/useChats';
 import { useMessages } from './hooks/useMessages';
@@ -12,19 +13,52 @@ import { playNotificationChime } from './utils/sound';
 
 const BASE_TITLE = 'Relay Chat — Real-Time Messaging';
 
+function MissingConfigScreen({ missingVars }: { missingVars: string[] }) {
+  return (
+    <div className="min-h-dvh bg-sky-50 flex items-center justify-center p-4">
+      <div
+        role="alert"
+        className="max-w-lg w-full bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden"
+      >
+        <div className="px-6 py-4 bg-blue-600 text-white flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <h1 className="text-base font-semibold">Firebase Configuration Required</h1>
+        </div>
+        <div className="p-6 space-y-4">
+          <p className="text-sm text-slate-700 leading-relaxed">
+            Relay cannot start because one or more required <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-900 text-xs">VITE_FIREBASE_*</code> environment variables are missing.
+          </p>
+
+          <div className="bg-red-50 border border-red-200 rounded-lg p-4">
+            <p className="text-xs font-semibold text-red-800 uppercase tracking-wide mb-2">
+              Missing Environment Variables
+            </p>
+            <ul className="space-y-1 text-xs font-mono text-red-700">
+              {missingVars.map((envKey) => (
+                <li key={envKey}>{envKey}</li>
+              ))}
+            </ul>
+          </div>
+
+          <p className="text-xs text-slate-500 leading-relaxed">
+            Add these variables to your local <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-700">.env</code> file (see <code className="px-1 py-0.5 rounded bg-slate-100 text-slate-700">.env.example</code>) or configure them under <strong>Project Settings → Environment Variables</strong> in Vercel and redeploy.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function ChatApp() {
   const {
     user,
     loading: authLoading,
     actionLoading: authActionLoading,
     error: authError,
-    verificationNotice,
     clearError,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
-    resendVerification,
-    refreshVerification,
     logout,
   } = useAuth();
 
@@ -81,13 +115,14 @@ function ChatApp() {
   }, [totalUnreadCount]);
 
   useEffect(() => {
-    if (selectedChat && isSelectedChatVisible) {
+    if (!user || !selectedChat || !isSelectedChatVisible) return;
+    if ((selectedChat.unreadCount?.[user.uid] ?? 0) > 0) {
       void markChatAsRead(selectedChat);
     }
   }, [
+    user,
     selectedChat,
-    selectedChat?.lastMessageAt,
-    selectedChat?.messageCount,
+    selectedChat?.unreadCount,
     isSelectedChatVisible,
     markChatAsRead,
   ]);
@@ -117,7 +152,7 @@ function ChatApp() {
     error: messagesError,
     sendMessage,
     deleteMessage,
-  } = useMessages(selectedChat?.id ?? null, user);
+  } = useMessages(selectedChat?.id ?? null, user, selectedChat?.members ?? []);
 
   if (authLoading) {
     return (
@@ -146,74 +181,6 @@ function ChatApp() {
     );
   }
 
-  if (!user.emailVerified) {
-    return (
-      <div className="min-h-dvh bg-sky-50 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl shadow-sm p-6 sm:p-8">
-          <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-4">
-            <MailCheck className="w-5 h-5" />
-          </div>
-          <h1 className="text-xl font-semibold text-slate-900">Verify your email address</h1>
-          <p className="text-sm text-slate-500 mt-2 leading-relaxed">
-            We sent a verification link to <span className="font-medium text-slate-800">{user.email}</span>.
-            Please verify your email to protect your account and start chatting.
-          </p>
-
-          {(verificationNotice || authError) && (
-            <div
-              role="status"
-              className={`mt-4 flex items-start gap-2.5 p-3 rounded-lg border text-sm ${
-                authError
-                  ? 'bg-red-50 border-red-200 text-red-800'
-                  : 'bg-blue-50 border-blue-100 text-blue-800'
-              }`}
-            >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{authError || verificationNotice}</span>
-            </div>
-          )}
-
-          <div className="mt-6 space-y-2.5">
-            <button
-              type="button"
-              onClick={() => void refreshVerification()}
-              disabled={authActionLoading}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-full transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {authActionLoading ? (
-                <span
-                  className="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin"
-                  aria-hidden="true"
-                />
-              ) : (
-                <RefreshCw className="w-4 h-4" />
-              )}
-              <span>I’ve Verified — Continue</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void resendVerification()}
-              disabled={authActionLoading}
-              className="w-full min-h-[42px] px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium rounded-full transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Resend Verification Email
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-slate-600 hover:bg-slate-100 text-sm font-medium rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-              <span>Sign Out</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   const handleSelectChat = (chatId: string) => {
     setSelectedChatId(chatId);
     setMobileShowChat(true);
@@ -235,6 +202,7 @@ function ChatApp() {
           profilesByUid={profilesByUid}
           unreadCounts={unreadCounts}
           selectedChatId={selectedChatId}
+          openChatId={isSelectedChatVisible ? selectedChatId : null}
           loading={chatsLoading}
           error={chatsError}
           onSelectChat={handleSelectChat}
@@ -309,6 +277,10 @@ function ChatApp() {
 }
 
 export default function App() {
+  if (!isFirebaseConfigured) {
+    return <MissingConfigScreen missingVars={missingFirebaseVars} />;
+  }
+
   return (
     <ErrorBoundary>
       <ChatApp />

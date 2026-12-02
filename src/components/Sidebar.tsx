@@ -11,6 +11,7 @@ interface SidebarProps {
   profilesByUid: Record<string, PublicProfile>;
   unreadCounts: Record<string, number>;
   selectedChatId: string | null;
+  openChatId?: string | null;
   loading: boolean;
   error: string | null;
   onSelectChat: (chatId: string) => void;
@@ -41,6 +42,7 @@ export function Sidebar({
   profilesByUid,
   unreadCounts,
   selectedChatId,
+  openChatId,
   loading,
   error,
   onSelectChat,
@@ -105,6 +107,7 @@ export function Sidebar({
   }, [chats, chatStatesById, searchQuery, profilesByUid, user.uid]);
 
   const currentName = user.displayName || user.email?.split('@')[0] || 'User';
+  const activeOpenId = openChatId !== undefined ? openChatId : selectedChatId;
 
   return (
     <aside className="w-full md:w-80 lg:w-[340px] shrink-0 h-full bg-white border-r border-slate-200 flex flex-col">
@@ -230,9 +233,10 @@ export function Sidebar({
             {filteredChats.map((chat) => {
               const display = getChatDisplay(chat);
               const isSelected = chat.id === selectedChatId;
+              const isOpen = chat.id === activeOpenId;
               const timeLabel = formatSidebarTime(chat);
               const unread = unreadCounts[chat.id] ?? 0;
-
+              const showUnread = unread > 0 && !isOpen;
               const cleared = isChatCleared(chat);
 
               return (
@@ -254,7 +258,7 @@ export function Sidebar({
                     <div className="flex items-baseline justify-between gap-2">
                       <span
                         className={`text-sm truncate ${
-                          unread > 0 ? 'font-bold text-slate-900' : 'font-semibold text-slate-900'
+                          showUnread ? 'font-semibold text-slate-900' : 'font-medium text-slate-900'
                         }`}
                       >
                         {display.title}
@@ -262,7 +266,7 @@ export function Sidebar({
                       {timeLabel && (
                         <span
                           className={`text-xs tabular-nums shrink-0 ${
-                            unread > 0 ? 'text-blue-600 font-semibold' : 'text-slate-400'
+                            showUnread ? 'text-green-600 font-medium' : 'text-slate-400'
                           }`}
                         >
                           {timeLabel}
@@ -272,7 +276,7 @@ export function Sidebar({
                     <div className="flex items-center justify-between gap-2 mt-0.5">
                       <p
                         className={`text-xs truncate ${
-                          unread > 0 ? 'text-slate-800 font-medium' : 'text-slate-500'
+                          showUnread ? 'font-semibold text-slate-900' : 'text-slate-500'
                         }`}
                       >
                         {cleared
@@ -280,10 +284,10 @@ export function Sidebar({
                           : chat.lastMessage ||
                             (chat.isGroup ? `${chat.members.length} members` : 'No messages yet')}
                       </p>
-                      {unread > 0 && (
+                      {showUnread && (
                         <span
                           aria-label={`${unread} unread ${unread === 1 ? 'message' : 'messages'}`}
-                          className="min-w-[20px] h-5 px-1.5 rounded-full bg-blue-600 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0 tabular-nums"
+                          className="min-w-[20px] h-5 px-1.5 rounded-full bg-green-500 text-white text-[11px] font-semibold inline-flex items-center justify-center shrink-0 tabular-nums"
                         >
                           {unread > 99 ? '99+' : unread}
                         </span>

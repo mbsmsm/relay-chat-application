@@ -1,38 +1,67 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseAppletConfig from '../firebase-applet-config.json';
+import { initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
+import { doc, getDocFromServer, getFirestore, type Firestore } from 'firebase/firestore';
 
-const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY || firebaseAppletConfig.apiKey,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || firebaseAppletConfig.authDomain,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseAppletConfig.projectId,
-  storageBucket:
-    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || firebaseAppletConfig.storageBucket,
-  messagingSenderId:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || firebaseAppletConfig.messagingSenderId,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || firebaseAppletConfig.appId,
-};
+const requiredEnv = {
+  VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
+  VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  VITE_FIREBASE_MESSAGING_SENDER_ID: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
+} as const;
 
-const databaseId =
-  import.meta.env.VITE_FIREBASE_DATABASE_ID || firebaseAppletConfig.firestoreDatabaseId;
+export const missingFirebaseVars = Object.entries(requiredEnv)
+  .filter(([, value]) => typeof value !== 'string' || value.trim() === '')
+  .map(([key]) => key);
 
-const app = initializeApp(firebaseConfig);
+export const isFirebaseConfigured = missingFirebaseVars.length === 0;
 
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+export const firebaseConfigError = isFirebaseConfigured
+  ? null
+  : `Missing required Firebase environment ${
+      missingFirebaseVars.length === 1 ? 'variable' : 'variables'
+    }: ${missingFirebaseVars.join(', ')}`;
 
-export const db = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+let app: FirebaseApp | null = null;
+let authInstance: Auth | null = null;
+let dbInstance: Firestore | null = null;
+let googleProviderInstance: GoogleAuthProvider | null = null;
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+if (isFirebaseConfigured) {
+  const firebaseConfig = {
+    apiKey: requiredEnv.VITE_FIREBASE_API_KEY,
+    authDomain: requiredEnv.VITE_FIREBASE_AUTH_DOMAIN,
+    projectId: requiredEnv.VITE_FIREBASE_PROJECT_ID,
+    storageBucket: requiredEnv.VITE_FIREBASE_STORAGE_BUCKET,
+    messagingSenderId: requiredEnv.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    appId: requiredEnv.VITE_FIREBASE_APP_ID,
+  };
+
+  app = initializeApp(firebaseConfig);
+  authInstance = getAuth(app);
+  googleProviderInstance = new GoogleAuthProvider();
+  googleProviderInstance.setCustomParameters({ prompt: 'select_account' });
+
+  const databaseId = import.meta.env.VITE_FIREBASE_DATABASE_ID;
+  dbInstance =
+    typeof databaseId === 'string' && databaseId.trim() !== ''
+      ? getFirestore(app, databaseId.trim())
+      : getFirestore(app);
+
+  async function testConnection(firestore: Firestore) {
+    try {
+      await getDocFromServer(doc(firestore, 'test', 'connection'));
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('the client is offline')) {
+        console.error('Please check your Firebase configuration.');
+      }
     }
   }
+
+  void testConnection(dbInstance);
 }
 
-void testConnection();
+export const auth = authInstance as Auth;
+export const db = dbInstance as Firestore;
+export const googleProvider = googleProviderInstance as GoogleAuthProvider;

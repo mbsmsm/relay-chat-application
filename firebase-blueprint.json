@@ -149,6 +149,10 @@
         "messageCount": {
           "type": "integer",
           "description": "Total number of messages sent in this chat room."
+        },
+        "unreadCount": {
+          "type": "object",
+          "description": "Map of member UID to unread message count."
         }
       },
       "required": ["name", "isGroup", "members", "createdBy", "createdAt", "lastMessage", "lastMessageAt"]

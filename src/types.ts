@@ -24,11 +24,12 @@ export interface Chat {
   lastMessageAt: Timestamp | null;
   lastMessageSenderId?: string;
   messageCount?: number;
+  unreadCount?: Record<string, number>;
 }
 
 export interface ChatReadState {
-  lastReadAt: Timestamp | null;
-  lastReadCount: number;
+  lastReadAt?: Timestamp | null;
+  lastReadCount?: number;
   clearedAt?: Timestamp | null;
 }
 

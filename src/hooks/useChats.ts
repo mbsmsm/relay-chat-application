@@ -5,15 +5,17 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { db, isFirebaseConfigured } from '../firebase';
 import type { Chat, ChatReadState, IncomingMessageAlert, PublicProfile } from '../types';
-import { hashEmail } from '../utils/crypto';
 import {
   handleFirestoreError,
   isPermissionError,
@@ -43,7 +45,7 @@ export function useChats(user: User | null) {
   }
 
   useEffect(() => {
-    if (!user || !user.emailVerified) {
+    if (!isFirebaseConfigured || !user) {
       setChats([]);
       setChatStatesById({});
       setLatestIncomingAlert(null);
@@ -66,6 +68,15 @@ export function useChats(user: User | null) {
       (snapshot) => {
         const loaded: Chat[] = snapshot.docs.map((docSnap) => {
           const data = docSnap.data();
+          const unreadCount: Record<string, number> = {};
+          if (data.unreadCount && typeof data.unreadCount === 'object' && !Array.isArray(data.unreadCount)) {
+            for (const [uidKey, countVal] of Object.entries(data.unreadCount as Record<string, unknown>)) {
+              if (typeof countVal === 'number' && Number.isFinite(countVal) && countVal >= 0) {
+                unreadCount[uidKey] = countVal;
+              }
+            }
+          }
+
           return {
             id: docSnap.id,
             name: String(data.name ?? 'Conversation'),
@@ -79,6 +90,7 @@ export function useChats(user: User | null) {
               typeof data.lastMessageSenderId === 'string' ? data.lastMessageSenderId : undefined,
             messageCount:
               typeof data.messageCount === 'number' ? data.messageCount : undefined,
+            unreadCount,
           };
         });
 
@@ -182,7 +194,7 @@ export function useChats(user: User | null) {
   }, [user]);
 
   useEffect(() => {
-    if (!user || !user.emailVerified || chats.length === 0) return;
+    if (!isFirebaseConfigured || !user || chats.length === 0) return;
 
     const missingUids = new Set<string>();
     for (const chat of chats) {
@@ -199,9 +211,9 @@ export function useChats(user: User | null) {
 
     void Promise.all(
       Array.from(missingUids).map(async (uid) => {
-        const path = `publicProfiles/${uid}`;
+        const path = `users/${uid}`;
         try {
-          const snap = await getDoc(doc(db, 'publicProfiles', uid));
+          const snap = await getDoc(doc(db, 'users', uid));
           if (snap.exists()) {
             const data = snap.data();
             return {
@@ -242,30 +254,11 @@ export function useChats(user: User | null) {
     if (!user) return counts;
 
     for (const chat of chats) {
-      if (!chat.lastMessage || chat.lastMessageSenderId === user.uid) {
-        counts[chat.id] = 0;
-        continue;
-      }
-
-      const readState = chatStatesById[chat.id];
-      const msgTime = chat.lastMessageAt?.toMillis() ?? 0;
-      const readTime = readState?.lastReadAt?.toMillis() ?? 0;
-
-      if (readTime > 0 && msgTime > 0 && msgTime <= readTime) {
-        counts[chat.id] = 0;
-        continue;
-      }
-
-      if (typeof chat.messageCount === 'number') {
-        const diff = chat.messageCount - (readState?.lastReadCount ?? 0);
-        counts[chat.id] = diff > 0 ? diff : readState ? 0 : 1;
-      } else {
-        counts[chat.id] = !readState || msgTime > readTime ? 1 : 0;
-      }
+      counts[chat.id] = Math.max(0, chat.unreadCount?.[user.uid] ?? 0);
     }
 
     return counts;
-  }, [chats, chatStatesById, user]);
+  }, [chats, user]);
 
   const totalUnreadCount = useMemo(
     () => Object.values(unreadCounts).reduce((sum, count) => sum + count, 0),
@@ -274,42 +267,27 @@ export function useChats(user: User | null) {
 
   const markChatAsRead = useCallback(
     async (chat: Chat) => {
-      if (!user || !user.emailVerified) return;
-      const statePath = `users/${user.uid}/chatStates/${chat.id}`;
-      const targetCount = chat.messageCount ?? 0;
-      const existingState = chatStatesById[chat.id];
-      const msgTime = chat.lastMessageAt?.toMillis() ?? 0;
-      const readTime = existingState?.lastReadAt?.toMillis() ?? 0;
+      if (!isFirebaseConfigured || !user) return;
+      const currentUnread = chat.unreadCount?.[user.uid] ?? 0;
+      if (currentUnread <= 0) return;
 
-      if (
-        existingState &&
-        existingState.lastReadCount >= targetCount &&
-        (msgTime === 0 || readTime >= msgTime)
-      ) {
-        return;
-      }
-
+      const chatPath = `chats/${chat.id}`;
       try {
-        await setDoc(
-          doc(db, 'users', user.uid, 'chatStates', chat.id),
-          {
-            lastReadAt: serverTimestamp(),
-            lastReadCount: targetCount,
-          },
-          { merge: true }
-        );
+        await updateDoc(doc(db, 'chats', chat.id), {
+          [`unreadCount.${user.uid}`]: 0,
+        });
       } catch (err) {
         if (isPermissionError(err)) {
-          handleFirestoreError(err, OperationType.WRITE, statePath);
+          handleFirestoreError(err, OperationType.UPDATE, chatPath);
         }
       }
     },
-    [chatStatesById, user]
+    [user]
   );
 
   const clearChatMessages = useCallback(
     async (chat: Chat) => {
-      if (!user || !user.emailVerified) return;
+      if (!isFirebaseConfigured || !user) return;
       const statePath = `users/${user.uid}/chatStates/${chat.id}`;
       try {
         await setDoc(
@@ -338,24 +316,24 @@ export function useChats(user: User | null) {
 
   const lookupUserByEmail = useCallback(async (email: string): Promise<PublicProfile> => {
     const normalized = email.trim().toLowerCase();
-    const emailHash = await hashEmail(normalized);
-    const path = `emailIndex/${emailHash}`;
+    const path = `users?email=${normalized}`;
     try {
-      const snap = await getDoc(doc(db, 'emailIndex', emailHash));
-      if (!snap.exists()) {
-        throw new Error(
-          `No verified account found for "${email.trim()}". They need to sign in to Relay Chat first.`
-        );
+      const snap = await getDocs(
+        query(collection(db, 'users'), where('email', '==', normalized), limit(1))
+      );
+      if (snap.empty) {
+        throw new Error('This user has not signed in to Relay yet.');
       }
-      const data = snap.data();
+      const userDoc = snap.docs[0];
+      const data = userDoc.data();
       return {
-        uid: String(data.uid),
+        uid: userDoc.id,
         name: String(data.name ?? normalized),
         photoURL: String(data.photoURL ?? ''),
       };
     } catch (err) {
       if (isPermissionError(err)) {
-        handleFirestoreError(err, OperationType.GET, path);
+        handleFirestoreError(err, OperationType.LIST, path);
       }
       throw err;
     }
@@ -386,17 +364,24 @@ export function useChats(user: User | null) {
         return existingDirect.id;
       }
 
+      const members = [user.uid, recipient.uid];
+      const unreadCount: Record<string, number> = {
+        [user.uid]: 0,
+        [recipient.uid]: 0,
+      };
+
       try {
         const docRef = await addDoc(collection(db, 'chats'), {
           name: recipient.name.slice(0, 100),
           isGroup: false,
-          members: [user.uid, recipient.uid],
+          members,
           createdBy: user.uid,
           createdAt: serverTimestamp(),
           lastMessage: '',
           lastMessageAt: serverTimestamp(),
           lastMessageSenderId: '',
           messageCount: 0,
+          unreadCount,
         });
         return docRef.id;
       } catch (err) {
@@ -444,17 +429,24 @@ export function useChats(user: User | null) {
       }
       setProfilesByUid((prev) => ({ ...prev, ...profileUpdates }));
 
+      const members = Array.from(memberUids);
+      const unreadCount: Record<string, number> = {};
+      for (const uid of members) {
+        unreadCount[uid] = 0;
+      }
+
       try {
         const docRef = await addDoc(collection(db, 'chats'), {
           name: trimmedName,
           isGroup: true,
-          members: Array.from(memberUids),
+          members,
           createdBy: user.uid,
           createdAt: serverTimestamp(),
           lastMessage: '',
           lastMessageAt: serverTimestamp(),
           lastMessageSenderId: '',
           messageCount: 0,
+          unreadCount,
         });
         return docRef.id;
       } catch (err) {

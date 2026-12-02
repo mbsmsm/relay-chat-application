@@ -3,7 +3,6 @@ import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   reload,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -11,8 +10,7 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
-import { auth, db, googleProvider } from '../firebase';
-import { hashEmail } from '../utils/crypto';
+import { auth, db, googleProvider, isFirebaseConfigured } from '../firebase';
 import {
   formatAuthError,
   handleFirestoreError,
@@ -20,68 +18,58 @@ import {
   OperationType,
 } from '../utils/firestoreErrors';
 
-async function syncUserRecords(user: User): Promise<void> {
-  if (!user.email || !user.emailVerified) return;
+async function syncUserRecord(user: User, overrideName?: string): Promise<void> {
+  if (!isFirebaseConfigured || !user.email) return;
 
-  const displayName = (user.displayName || user.email.split('@')[0] || 'User')
+  const normalizedEmail = user.email.trim().toLowerCase().slice(0, 254);
+  const displayName = (
+    overrideName ||
+    user.displayName ||
+    normalizedEmail.split('@')[0] ||
+    'User'
+  )
     .trim()
     .slice(0, 100);
-  const email = user.email.trim().slice(0, 254);
   const photoURL = (user.photoURL || '').slice(0, 500);
-  const emailHash = await hashEmail(email);
 
   const userPath = `users/${user.uid}`;
   try {
-    await setDoc(doc(db, 'users', user.uid), {
-      name: displayName,
-      email,
-      photoURL,
-    });
+    await setDoc(
+      doc(db, 'users', user.uid),
+      {
+        name: displayName,
+        email: normalizedEmail,
+        photoURL,
+      },
+      { merge: true }
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, userPath);
-  }
-
-  const publicPath = `publicProfiles/${user.uid}`;
-  try {
-    await setDoc(doc(db, 'publicProfiles', user.uid), {
-      uid: user.uid,
-      name: displayName,
-      photoURL,
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, publicPath);
-  }
-
-  const indexPath = `emailIndex/${emailHash}`;
-  try {
-    await setDoc(doc(db, 'emailIndex', emailHash), {
-      uid: user.uid,
-      name: displayName,
-      photoURL,
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, indexPath);
   }
 }
 
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(isFirebaseConfigured);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fatalError, setFatalError] = useState<Error | null>(null);
-  const [verificationNotice, setVerificationNotice] = useState<string | null>(null);
 
   if (fatalError) {
     throw fatalError;
   }
 
   useEffect(() => {
+    if (!isFirebaseConfigured) {
+      setLoading(false);
+      return;
+    }
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
-      if (currentUser && currentUser.emailVerified) {
+      if (currentUser) {
         try {
-          await syncUserRecords(currentUser);
+          await syncUserRecord(currentUser);
         } catch (err) {
           if (isPermissionError(err) || (err instanceof Error && err.message.startsWith('{'))) {
             setFatalError(err instanceof Error ? err : new Error(String(err)));
@@ -100,17 +88,15 @@ export function useAuth() {
 
   const clearError = useCallback(() => {
     setError(null);
-    setVerificationNotice(null);
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
+    if (!isFirebaseConfigured) return;
     setError(null);
     setActionLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      if (cred.user.emailVerified) {
-        await syncUserRecords(cred.user);
-      }
+      await syncUserRecord(cred.user);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('{')) {
         setFatalError(err);
@@ -123,14 +109,12 @@ export function useAuth() {
   }, []);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
+    if (!isFirebaseConfigured) return;
     setError(null);
-    setVerificationNotice(null);
     setActionLoading(true);
     try {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      if (cred.user.emailVerified) {
-        await syncUserRecords(cred.user);
-      }
+      const cred = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
+      await syncUserRecord(cred.user);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('{')) {
         setFatalError(err);
@@ -143,8 +127,8 @@ export function useAuth() {
   }, []);
 
   const signUpWithEmail = useCallback(async (name: string, email: string, password: string) => {
+    if (!isFirebaseConfigured) return;
     setError(null);
-    setVerificationNotice(null);
     const trimmedName = name.trim().slice(0, 100);
     if (!trimmedName) {
       setError('Please enter your display name.');
@@ -152,51 +136,15 @@ export function useAuth() {
     }
     setActionLoading(true);
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      await updateProfile(cred.user, { displayName: trimmedName });
-      await sendEmailVerification(cred.user);
-      setUser({ ...cred.user });
-      setVerificationNotice(
-        `Verification link sent to ${cred.user.email}. Please check your inbox and verify before continuing.`
+      const cred = await createUserWithEmailAndPassword(
+        auth,
+        email.trim().toLowerCase(),
+        password
       );
-    } catch (err) {
-      setError(formatAuthError(err));
-    } finally {
-      setActionLoading(false);
-    }
-  }, []);
-
-  const resendVerification = useCallback(async () => {
-    if (!auth.currentUser) return;
-    setError(null);
-    setVerificationNotice(null);
-    setActionLoading(true);
-    try {
-      await sendEmailVerification(auth.currentUser);
-      setVerificationNotice(`Verification email resent to ${auth.currentUser.email}.`);
-    } catch (err) {
-      setError(formatAuthError(err));
-    } finally {
-      setActionLoading(false);
-    }
-  }, []);
-
-  const refreshVerification = useCallback(async () => {
-    if (!auth.currentUser) return;
-    setError(null);
-    setVerificationNotice(null);
-    setActionLoading(true);
-    try {
-      await reload(auth.currentUser);
-      const refreshed = auth.currentUser;
-      if (refreshed && refreshed.emailVerified) {
-        await syncUserRecords(refreshed);
-        setUser({ ...refreshed });
-      } else {
-        setVerificationNotice(
-          'Email is not verified yet. Please click the link in your inbox, then try again.'
-        );
-      }
+      await updateProfile(cred.user, { displayName: trimmedName });
+      await reload(cred.user);
+      await syncUserRecord(cred.user, trimmedName);
+      setUser(auth.currentUser);
     } catch (err) {
       if (err instanceof Error && err.message.startsWith('{')) {
         setFatalError(err);
@@ -209,8 +157,8 @@ export function useAuth() {
   }, []);
 
   const logout = useCallback(async () => {
+    if (!isFirebaseConfigured) return;
     setError(null);
-    setVerificationNotice(null);
     try {
       await signOut(auth);
     } catch (err) {
@@ -223,13 +171,10 @@ export function useAuth() {
     loading,
     actionLoading,
     error,
-    verificationNotice,
     clearError,
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
-    resendVerification,
-    refreshVerification,
     logout,
   };
 }
