@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private user account record storing profile and email address.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the user.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email address of the user.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar photo URL or empty string.",
+          "maxLength": 500
+        }
+      },
+      "required": ["name", "email", "photoURL"]
+    },
+    "ChatState": {
+      "title": "ChatState",
+      "description": "Per-user read receipt and last read message count for a chat room.",
+      "type": "object",
+      "properties": {
+        "lastReadAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user last viewed the chat."
+        },
+        "lastReadCount": {
+          "type": "integer",
+          "description": "Total messageCount of the chat when last read by the user."
+        },
+        "clearedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Optional server timestamp before which messages are cleared for this user."
+        }
+      },
+      "required": ["lastReadAt", "lastReadCount"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public profile visible to authenticated chat participants.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the user.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar photo URL or empty string.",
+          "maxLength": 500
+        }
+      },
+      "required": ["uid", "name", "photoURL"]
+    },
+    "EmailIndex": {
+      "title": "EmailIndex",
+      "description": "SHA-256 email hash lookup document mapping exact email hash to non-PII user reference.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the user.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar photo URL or empty string.",
+          "maxLength": 500
+        }
+      },
+      "required": ["uid", "name", "photoURL"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "One-to-one or group chat room.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Chat room name (group name or direct chat label).",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "isGroup": {
+          "type": "boolean",
+          "description": "Whether this chat is a multi-member group chat."
+        },
+        "members": {
+          "type": "array",
+          "description": "Bounded array of member UIDs (2 to 50 members)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the user who created the chat.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chat was created."
+        },
+        "lastMessage": {
+          "type": "string",
+          "description": "Preview text of the most recent message.",
+          "maxLength": 2000
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the most recent message."
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the user who sent the most recent message.",
+          "maxLength": 128
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of messages sent in this chat room."
+        }
+      },
+      "required": ["name", "isGroup", "members", "createdBy", "createdAt", "lastMessage", "lastMessageAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Single chat message inside a chat room.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Message text content.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the message sender.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the sender at send time.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when message was sent."
+        }
+      },
+      "required": ["text", "senderId", "senderName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user documents readable and writable only by the owning user."
+    },
+    "/users/{uid}/chatStates/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatState" },
+      "description": "Per-user unread tracking state for each joined chat."
+    },
+    "/publicProfiles/{uid}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII user display profiles lookup by exact UID."
+    },
+    "/emailIndex/{emailHash}": {
+      "schema": { "$ref": "#/entities/EmailIndex" },
+      "description": "Exact-match email SHA-256 hash lookup mapping to non-PII user info."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Chat room metadata and bounded member list."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages subcollection belonging to a chat room."
+    }
+  }
+}

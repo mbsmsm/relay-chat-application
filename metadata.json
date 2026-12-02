@@ -1,0 +1,6 @@
+{
+  "name": "Relay Chat",
+  "description": "Real-time one-to-one and group messaging workspace powered by Firebase Authentication and Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
